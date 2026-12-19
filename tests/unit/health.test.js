@@ -22,7 +22,7 @@ function fixture() {
   transactions.push({ id: "spree", amount: 2000, date: "2026-08-20", categoryId: "shopping" });
 
   return {
-    income: 3000,
+    incomeHistory: [{ from: "0000-01", amount: 3000 }],
     incomeSources: [{ payDay: 1 }],
     transactions,
     creditCards: [{ id: "c1", label: "Test card" }],
@@ -126,12 +126,12 @@ describe("computeHealth", () => {
 
   it("goes neutral rather than guessing when there's no income or no data", () => {
     const st = fixture();
-    st.income = null;
+    st.incomeHistory = [];
     const noIncome = computeHealth(st, { count: 3 }, null, now);
     expect(row(noIncome, "savingsRate").status).toBe("neutral");
     expect(row(noIncome, "debtLoad").status).toBe("neutral");
 
-    const empty = computeHealth({ income: 3000, incomeSources: [], transactions: [] }, { count: 6 }, null, now);
+    const empty = computeHealth({ incomeHistory: [{ from: "0000-01", amount: 3000 }], incomeSources: [], transactions: [] }, { count: 6 }, null, now);
     expect(empty.usableCount).toBe(0);
     expect(empty.verdict.level).toBe("neutral");
   });

@@ -31,7 +31,7 @@ function fixture() {
   transactions.push({ id: "svcur", amount: 350, date: "2026-09-05", categoryId: "savings" });
 
   return {
-    income: 4000,
+    incomeHistory: [{ from: "0000-01", amount: 4000 }],
     incomeSources: [{ payDay: 1 }],
     transactions,
     recurringExpenses: [
@@ -263,7 +263,7 @@ describe("planner savings", () => {
   it("plans the saving as income less planned expenses, and tracks it against what was really saved", () => {
     const s = savingsSummary(3500, pots, plan(), 700);
     expect(s).toEqual({
-      plannedExpenses: 2800, available: 700, planned: 700, plannedEdited: false,
+      income: 3500, plannedExpenses: 2800, available: 700, planned: 700, plannedEdited: false,
       actual: 700, diff: 0, assigned: 150, unassigned: 550, status: "green"
     });
   });

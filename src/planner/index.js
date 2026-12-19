@@ -9,6 +9,7 @@ import { SAVINGS_CAT } from "../categories/index.js";
 import { cycleStartDay, currentPeriodKey, periodStartStr, periodEndStr, txInRange } from "../periods/index.js";
 import { installmentRemaining } from "../recurring/index.js";
 import { windowPeriodKeys } from "../health/index.js";
+import { incomeForPeriod } from "../income/index.js";
 
 // The built-in pots. `fixed` marks costs set by someone else (a lender, a
 // utility) — they never get a pace colour, since "you're spending this too
@@ -402,6 +403,7 @@ export function savingsSummary(income, pots, plan, saved) {
   var planned = plan.savings.planned != null ? plan.savings.planned : available;
   var actual = round2(saved || 0);
   return {
+    income: income,
     plannedExpenses: round2(plannedExpenses),
     available: available,
     planned: planned,
@@ -464,7 +466,8 @@ export function computePlanner(st, rawPlan, now) {
     p.status = potStatus(p, p.actual || 0, plan.margins.expense);
     return p;
   });
-  var summary = savingsSummary(st.income, pots, plan, actuals.saved);
+  var income = incomeForPeriod(st.incomeHistory, actuals.key);
+  var summary = savingsSummary(income, pots, plan, actuals.saved);
   return {
     plan: plan,
     periodsUsed: avg.periodsUsed,

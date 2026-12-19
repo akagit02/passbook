@@ -7,6 +7,7 @@
 import { shiftMonth } from "../lib/index.js";
 import { CATEGORIES, CAT_INDEX, PAYMENT_METHODS, SAVINGS_VEHICLES, isSavingsTx, subcategoriesFor, subcategoryLabel, vehicleFor } from "../categories/index.js";
 import { currentPeriodKey, periodStartStr, periodEndStr, txInRange } from "../periods/index.js";
+import { incomeForPeriod } from "../income/index.js";
 
 // Filter value for "has no subcategory" / "no payment method recorded" —
 // distinct from "" which means "don't filter".
@@ -51,19 +52,23 @@ function hasTxBetween(transactions, fromStr, toExclusiveStr) {
   return false;
 }
 
-// Income is one figure per pay period, so a range earns it once per period it
-// covers, and pro rata by days for a period it only partly covers.
+// Income is one figure per pay period — though not always the SAME figure,
+// if it changed partway through (see src/income/index.js) — so a range earns
+// whatever was in effect once per period it covers, pro rata by days for a
+// period it only partly covers.
 //
 // Given `transactions`, a stretch of the range with nothing logged in it earns
 // no income. The income figure describes what comes in now, so applying it to
 // months from before any of this was tracked would invent money that was never
 // counted against anything — the long ranges would just show a swelling "not
-// spent or saved". `periods` is how many pay periods the range touches and
-// `counted` how many of those earned their income.
-export function incomeBreakdown(income, startStr, endExclusiveStr, startDay, transactions) {
-  var out = { total: income == null ? null : 0, periods: 0, counted: 0 };
-  if (income == null || !(endExclusiveStr > startStr)) return out;
+// spent or saved". The same goes for a period income was never configured
+// for at all. `periods` is how many pay periods the range touches that had an
+// income figure, and `counted` how many of those earned it (had transactions).
+export function incomeBreakdown(incomeHistory, startStr, endExclusiveStr, startDay, transactions) {
+  var out = { total: null, periods: 0, counted: 0 };
+  if (!(endExclusiveStr > startStr)) return out;
   var first = shiftMonth(startStr.slice(0, 7), -1);
+  var total = 0;
   for (var mk = first, i = 0; i < 600; mk = shiftMonth(mk, 1), i++) {
     var pStart = periodStartStr(mk, startDay);
     if (pStart >= endExclusiveStr) break;
@@ -71,17 +76,22 @@ export function incomeBreakdown(income, startStr, endExclusiveStr, startDay, tra
     var from = pStart > startStr ? pStart : startStr;
     var to = pEnd < endExclusiveStr ? pEnd : endExclusiveStr;
     if (!(to > from)) continue;
+    var periodIncome = incomeForPeriod(incomeHistory, mk);
+    if (periodIncome == null) continue;
+    // Income was configured for this period, so the range is "in tracking
+    // mode" even if nothing was logged in it — that's the `counted` gate
+    // below, which only affects the number, not whether there's one at all.
     out.periods++;
     if (transactions && !hasTxBetween(transactions, from, to)) continue;
     out.counted++;
-    out.total += income * (daysBetween(from, to) / daysBetween(pStart, pEnd));
+    total += periodIncome * (daysBetween(from, to) / daysBetween(pStart, pEnd));
   }
-  out.total = round2(out.total);
+  if (out.periods > 0) out.total = round2(total);
   return out;
 }
 
-export function incomeForRange(income, startStr, endExclusiveStr, startDay, transactions) {
-  return incomeBreakdown(income, startStr, endExclusiveStr, startDay, transactions).total;
+export function incomeForRange(incomeHistory, startStr, endExclusiveStr, startDay, transactions) {
+  return incomeBreakdown(incomeHistory, startStr, endExclusiveStr, startDay, transactions).total;
 }
 
 // Every payment method worth offering as a filter: the built-in shorthands
@@ -177,7 +187,7 @@ export function computeFlow(st, f, startDay) {
   // picked there is no income figure to compare against.
   var inc = f.paymentMethod
     ? { total: null, periods: 0, counted: 0 }
-    : incomeBreakdown(st.income, start, f.end, startDay, all);
+    : incomeBreakdown(st.incomeHistory, start, f.end, startDay, all);
   var income = inc.total;
   var unspent = income == null ? null : round2(income - spent - saved);
 

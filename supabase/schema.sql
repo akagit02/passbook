@@ -35,6 +35,17 @@ alter table settings add column if not exists health_thresholds jsonb;
 -- without this column and only saving a change fails.
 alter table settings add column if not exists planner jsonb;
 
+-- Income history: [{from: "YYYY-MM" pay-period key, amount: number|null}],
+-- the flat monthly figure effective from that period onward until a later
+-- entry overrides it (see src/income/index.js). Editing income on Home
+-- writes here so a change can apply to just the period being viewed, or
+-- roll forward like a real pay rise. Null (or missing, on a database this
+-- hasn't been run on yet) falls back to the flat `income` column above,
+-- applied to every period — exactly the old behaviour. `income` itself is
+-- still kept in sync on every save, to whatever the current real period
+-- resolves to, so anything reading it directly still gets a sane figure.
+alter table settings add column if not exists income_history jsonb;
+
 -- ── income sources (paydays) ──
 create table if not exists income_sources (
   id text primary key,

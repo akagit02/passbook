@@ -6,6 +6,7 @@ import { todayStr, shiftMonth } from "../lib/index.js";
 import { CATEGORIES, CAT_INDEX, TAX_YEAR_START_MONTH, TAX_YEAR_START_DAY, isSavingsTx, vehicleFor } from "../categories/index.js";
 import { cycleStartDay, currentPeriodKey, periodStartStr, periodEndStr, txInRange } from "../periods/index.js";
 import { cycleFinancials } from "../cashflow/index.js";
+import { incomeForPeriod } from "../income/index.js";
 
 // How much of a category a suggestion assumes you'd actually give up. A
 // quarter is deliberately modest — the point is a number you might really
@@ -88,17 +89,20 @@ export function medianMonthlySavings(transactions, now) {
 }
 
 // Leftover for each of the last `n` complete pay cycles, so goal pacing is
-// checked against what tends to be spare rather than income on paper.
-// st: { income, incomeSources, transactions, cardBalances, creditCards }
+// checked against what tends to be spare rather than income on paper. Each
+// cycle uses whatever income was actually in effect for it (see
+// src/income/index.js), so a pay rise partway through doesn't get applied
+// to months before it happened.
+// st: { incomeHistory, incomeSources, transactions, cardBalances, creditCards }
 export function medianMonthlyLeftover(n, st, now) {
-  if (st.income == null) return null;
   var startDay = cycleStartDay(st.incomeSources);
   var vals = [];
   var mk = currentPeriodKey(startDay, now);
   for (var i = 1; i <= n; i++) {
     var m = shiftMonth(mk, -i);
     var start = periodStartStr(m, startDay), end = periodEndStr(m, startDay);
-    var fin = cycleFinancials(txInRange(st.transactions, start, end), start, end, st);
+    var ctx = { income: incomeForPeriod(st.incomeHistory, m), cardBalances: st.cardBalances, creditCards: st.creditCards };
+    var fin = cycleFinancials(txInRange(st.transactions, start, end), start, end, ctx);
     if (fin.leftover != null) vals.push(fin.leftover);
   }
   return vals.length ? median(vals) : null;

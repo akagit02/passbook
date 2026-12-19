@@ -17,6 +17,7 @@ import * as debtsDomain from "./debts/index.js";
 import * as healthDomain from "./health/index.js";
 import * as moneyflowDomain from "./moneyflow/index.js";
 import * as plannerDomain from "./planner/index.js";
+import * as incomeDomain from "./income/index.js";
 
 export async function boot() {
   "use strict";
@@ -32,6 +33,7 @@ export async function boot() {
   function cardForPaymentMethod(pm) { return cardsDomain.cardForPaymentMethod(pm, state.creditCards); }
 
   var editingIncome = false;
+  var incomeEditPending = null; // { amount } once Save is tapped, while asking whether it applies to future periods too
   var editingCalendar = false;
   var editingRecurring = false;
   var currentUserId = null;
@@ -40,7 +42,7 @@ export async function boot() {
 
   var state = {
     currency: "GBP",
-    income: null,
+    incomeHistory: [],
     incomeSources: [],
     creditCards: [],
     transactions: [],
@@ -75,6 +77,16 @@ export async function boot() {
   function periodEndStr(mk) { return periodsDomain.periodEndStr(mk, cycleStartDay()); } // exclusive
   function periodLabel(mk) { return periodsDomain.periodLabel(mk, cycleStartDay()); }
   function currentPeriodKey() { return periodsDomain.currentPeriodKey(cycleStartDay()); }
+
+  // ---------- income (src/income) ----------
+  // One flat figure can change over time, so it's kept as a history of
+  // changes rather than a single number — see src/income/index.js. Editing it
+  // on Home always targets the period being viewed (or the real current one,
+  // in custom-range mode, since that mode has no single period of its own).
+
+  function incomeAt(pk) { return incomeDomain.incomeForPeriod(state.incomeHistory, pk); }
+  function targetIncomePeriodKey() { return customRange ? currentPeriodKey() : viewMonth; }
+  function activeIncome() { return incomeAt(targetIncomePeriodKey()); }
 
   // ---------- custom date range (alternative to the pay-cycle period above) ----------
 
@@ -115,7 +127,8 @@ export async function boot() {
   // cash leaving now, never as card credit, because that's what it is: you
   // can't move money into a savings pot on a credit card.
   function cycleFinancials(txs, startStr, endExclusiveStr) {
-    return cashflowDomain.cycleFinancials(txs, startStr, endExclusiveStr, state);
+    var ctx = { income: activeIncome(), cardBalances: state.cardBalances, creditCards: state.creditCards };
+    return cashflowDomain.cycleFinancials(txs, startStr, endExclusiveStr, ctx);
   }
 
   // ---------- recurring / direct debits (src/recurring) ----------
@@ -190,7 +203,7 @@ export async function boot() {
     var range = activeRangeStr();
     var spendTxs = spendingTxs(txs);
     var spent = spendTxs.reduce(function (s, t) { return s + t.amount; }, 0);
-    var income = state.income;
+    var income = activeIncome();
     var fin = cycleFinancials(txs, range.start, range.end);
     var saved = fin.leftover;
     // Savings rate is what you deliberately moved into savings, not what
@@ -199,7 +212,16 @@ export async function boot() {
     var rate = income != null && income > 0 ? (fin.putAside / income) * 100 : null;
 
     var incomeTileInner;
-    if (editingIncome) {
+    if (incomeEditPending) {
+      incomeTileInner =
+        '<div class="stat-label">Monthly income</div>' +
+        '<div class="income-confirm">' +
+        '<div class="income-confirm-q">' + fmtMoney(incomeEditPending.amount) + " for future periods too?</div>" +
+        '<div class="income-confirm-actions">' +
+        '<button type="button" class="save" id="income-apply-future">Yes, from now on</button>' +
+        '<button type="button" class="cancel" id="income-apply-once">No, just this period</button>' +
+        "</div></div>";
+    } else if (editingIncome) {
       incomeTileInner =
         '<div class="stat-label">Monthly income</div>' +
         '<div class="income-edit">' +
@@ -258,7 +280,11 @@ export async function boot() {
       '<div class="stat-sub">of income put aside</div>' +
       "</div>";
 
-    if (!editingIncome) {
+    if (incomeEditPending) {
+      document.getElementById("income-tile").addEventListener("click", function (e) { e.stopPropagation(); });
+      document.getElementById("income-apply-future").addEventListener("click", function () { commitIncomeEdit(true); });
+      document.getElementById("income-apply-once").addEventListener("click", function () { commitIncomeEdit(false); });
+    } else if (!editingIncome) {
       document.getElementById("income-tile").addEventListener("click", function () {
         editingIncome = true;
         renderStats();
@@ -269,16 +295,32 @@ export async function boot() {
       document.getElementById("income-tile").addEventListener("click", function (e) { e.stopPropagation(); });
       document.getElementById("income-save").addEventListener("click", function () {
         var v = parseFloat(document.getElementById("income-input").value);
-        state.income = isFinite(v) && v > 0 ? v : null;
-        editingIncome = false;
-        renderAll();
-        dbCall(sb.from("settings").upsert({ user_id: currentUserId, income: state.income }, { onConflict: "user_id" }));
+        incomeEditPending = { amount: isFinite(v) && v > 0 ? v : null };
+        renderStats();
       });
       document.getElementById("income-cancel").addEventListener("click", function () {
         editingIncome = false;
         renderStats();
       });
     }
+  }
+
+  // Writes the edited figure into the income history (see src/income/index.js)
+  // scoped to whichever period was being viewed when Save was tapped, then
+  // persists it. `income` is kept in sync to whatever the real current period
+  // now resolves to, so anything still reading that flat column gets a sane
+  // figure rather than a stale one.
+  function commitIncomeEdit(applyToFuture) {
+    var pk = targetIncomePeriodKey();
+    state.incomeHistory = incomeDomain.upsertIncome(state.incomeHistory, pk, incomeEditPending.amount, applyToFuture);
+    incomeEditPending = null;
+    editingIncome = false;
+    renderAll();
+    dbCall(sb.from("settings").upsert({
+      user_id: currentUserId,
+      income: incomeAt(currentPeriodKey()),
+      income_history: state.incomeHistory
+    }, { onConflict: "user_id" }));
   }
 
   function renderLedger() {
@@ -488,10 +530,10 @@ export async function boot() {
         cards.push("<strong>" + esc(jc.label) + "</strong> is up " + fmtMoney(biggestJump.delta) + " versus last period.");
       }
 
-      if (state.income != null && state.income > 0) {
+      if (activeIncome() != null && activeIncome() > 0) {
         var range = activeRangeStr();
         var fin = cycleFinancials(allTxs, range.start, range.end);
-        var nudge = insightsDomain.savingsRateNudge(fin, state.income);
+        var nudge = insightsDomain.savingsRateNudge(fin, activeIncome());
         var rate = nudge.rate;
         if (nudge.kind === "overspent") {
           cards.push("Spending has outpaced income this period by " + fmtMoney(Math.abs(fin.leftover)) + ".");
@@ -870,7 +912,7 @@ export async function boot() {
     }
 
     var summary = fmtMoney(total) + " planned";
-    if (state.income != null) {
+    if (activeIncome() != null) {
       var txs = currentTxs();
       var range = activeRangeStr();
       var leftover = cycleFinancials(txs, range.start, range.end).leftover;
@@ -1784,7 +1826,7 @@ export async function boot() {
       if (r.status === "neutral") return { figure: "—", sub: r.reason === "no-income" ? noIncome : noData };
       return {
         figure: r.pct + "%",
-        sub: fmtMoney(r.avgSaved) + " put aside a period on average, against " + fmtMoney(state.income) + " income · " +
+        sub: fmtMoney(r.avgSaved) + " put aside a period on average, against " + fmtMoney(r.income) + " income · " +
           healthTargetText(r.key, r.target.green) + healthTrendText(r.pct, r.prevPct),
         hint: r.toGreen ? "Put aside " + fmtMoney(r.toGreen) + " more a month to reach " + r.target.green + "%." : ""
       };
@@ -2252,7 +2294,8 @@ export async function boot() {
     } else if (flow.income != null && flow.incomePeriodsCounted < flow.incomePeriods) {
       notes.push("Pay periods with nothing logged earn no income here, so the figures only cover the " + flow.incomePeriodsCounted + " you did log.");
     }
-    var periodsCovered = flow.income != null && state.income > 0 ? flow.income / state.income : 0;
+    var curIncome = incomeAt(currentPeriodKey());
+    var periodsCovered = flow.income != null && curIncome > 0 ? flow.income / curIncome : 0;
     if (Math.abs(periodsCovered - Math.round(periodsCovered)) > 0.001) {
       notes.push("These dates cover part of a pay period, so income is your monthly figure shared out by days.");
     }
@@ -2460,10 +2503,10 @@ export async function boot() {
       incomeEl.innerHTML = '<div class="planner-income">' + notes +
         '<div class="health-sub">Set your monthly income on Home and this will show what your gullaks leave you to save.</div></div>';
     } else {
-      var pct = function (n) { return Math.max(0, Math.min(100, (n / state.income) * 100)).toFixed(2); };
+      var pct = function (n) { return Math.max(0, Math.min(100, (n / s.income) * 100)).toFixed(2); };
       var loose = Math.max(0, s.unassigned);
       incomeEl.innerHTML = '<div class="planner-income">' + notes +
-        '<div><div class="planner-income-figure">' + esc(fmtMoney(state.income)) + "</div>" +
+        '<div><div class="planner-income-figure">' + esc(fmtMoney(s.income)) + "</div>" +
         '<div class="health-sub">income each pay period · ' + esc(daysToPayday(p.period.daysLeft)) + "</div></div></div>" +
         '<div class="alloc-bar" role="img" aria-label="How your income is shared out">' +
         '<div class="alloc-seg is-expense" style="width:' + pct(s.plannedExpenses) + '%"></div>' +
@@ -2956,7 +2999,10 @@ export async function boot() {
     var settingsRow = results[0].data;
     state = {
       currency: (settingsRow && settingsRow.currency) || "GBP",
-      income: settingsRow && settingsRow.income != null ? Number(settingsRow.income) : null,
+      incomeHistory: incomeDomain.normaliseIncomeHistory(
+        settingsRow && settingsRow.income_history,
+        settingsRow && settingsRow.income
+      ),
       incomeSources: (results[1].data || []).map(rowToIncomeSource),
       creditCards: (results[2].data || []).map(rowToCreditCard),
       transactions: (results[3].data || []).map(rowToTx),

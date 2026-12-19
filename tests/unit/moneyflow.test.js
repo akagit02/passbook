@@ -5,13 +5,17 @@ import {
 
 const now = new Date(2026, 8, 20); // 20 Sep 2026 — current pay period "2026-09" with payday on the 1st
 
+// A flat figure in effect for every period, the shape income history takes
+// before any change has ever been scheduled (see src/income/index.js).
+function flatIncome(amount) { return amount == null ? [] : [{ from: "0000-01", amount }]; }
+
 // September: 400 housing (300 EMI on sal acc, 100 no subcategory on PCC),
 // 200 shopping on PCC, 100 eating out on RCC, 50 groceries with no payment
 // method, and 250 into savings from sal acc. August has one 999 expense that
 // must stay out of a September range.
 function fixture() {
   return {
-    income: 3000,
+    incomeHistory: flatIncome(3000),
     incomeSources: [{ payDay: 1 }],
     transactions: [
       { id: "h1", amount: 300, date: "2026-09-02", categoryId: "housing", subcategoryId: "emi", paymentMethod: "sal acc" },
@@ -39,21 +43,29 @@ describe("money flow ranges", () => {
   });
 
   it("counts income once per pay period and pro rata for part of one", () => {
-    expect(incomeForRange(3000, "2026-09-01", "2026-10-01", 1)).toBe(3000);
-    expect(incomeForRange(3000, "2026-06-01", "2026-09-01", 1)).toBe(9000);
-    expect(incomeForRange(3000, "2026-09-01", "2026-09-16", 1)).toBe(1500); // 15 of 30 days
-    expect(incomeForRange(3000, "2026-08-25", "2026-09-25", 25)).toBe(3000);
-    expect(incomeForRange(null, "2026-09-01", "2026-10-01", 1)).toBe(null);
+    expect(incomeForRange(flatIncome(3000), "2026-09-01", "2026-10-01", 1)).toBe(3000);
+    expect(incomeForRange(flatIncome(3000), "2026-06-01", "2026-09-01", 1)).toBe(9000);
+    expect(incomeForRange(flatIncome(3000), "2026-09-01", "2026-09-16", 1)).toBe(1500); // 15 of 30 days
+    expect(incomeForRange(flatIncome(3000), "2026-08-25", "2026-09-25", 25)).toBe(3000);
+    expect(incomeForRange(flatIncome(null), "2026-09-01", "2026-10-01", 1)).toBe(null);
   });
 
   it("earns no income for pay periods with nothing logged", () => {
     const txs = [{ date: "2026-08-20" }, { date: "2026-09-07" }];
     // June and July predate anything logged, so a 3-period range earns two.
-    expect(incomeForRange(3000, "2026-06-01", "2026-09-01", 1, txs)).toBe(3000);
-    expect(incomeForRange(3000, "2026-08-01", "2026-10-01", 1, txs)).toBe(6000);
-    expect(incomeForRange(3000, "2026-06-01", "2026-08-01", 1, txs)).toBe(0);
+    expect(incomeForRange(flatIncome(3000), "2026-06-01", "2026-09-01", 1, txs)).toBe(3000);
+    expect(incomeForRange(flatIncome(3000), "2026-08-01", "2026-10-01", 1, txs)).toBe(6000);
+    expect(incomeForRange(flatIncome(3000), "2026-06-01", "2026-08-01", 1, txs)).toBe(0);
     // Pro rata still applies to a part period that does have something in it.
-    expect(incomeForRange(3000, "2026-09-01", "2026-09-16", 1, txs)).toBe(1500);
+    expect(incomeForRange(flatIncome(3000), "2026-09-01", "2026-09-16", 1, txs)).toBe(1500);
+  });
+
+  it("uses whatever figure was in effect for each period it touches", () => {
+    // A rise from September onward: August earns the old figure, September the new one.
+    const history = [{ from: "0000-01", amount: 2000 }, { from: "2026-09", amount: 3000 }];
+    expect(incomeForRange(history, "2026-08-01", "2026-10-01", 1)).toBe(5000);
+    expect(incomeForRange(history, "2026-09-01", "2026-10-01", 1)).toBe(3000);
+    expect(incomeForRange(history, "2026-08-01", "2026-09-01", 1)).toBe(2000);
   });
 
   it("skips a pay period with nothing logged inside the tracked dates", () => {
@@ -63,7 +75,7 @@ describe("money flow ranges", () => {
     // Tracking starts 5 Jun, so the range covers four periods; July has
     // nothing logged in it and earns nothing.
     expect(f).toMatchObject({ incomePeriods: 4, incomePeriodsCounted: 3 });
-    expect(f.income).toBe(incomeForRange(3000, "2026-06-05", "2026-07-01", 1) + 6000);
+    expect(f.income).toBe(incomeForRange(flatIncome(3000), "2026-06-05", "2026-07-01", 1) + 6000);
   });
 
   it("dates tracking from the first expense, ignoring savings carried in", () => {
@@ -82,7 +94,7 @@ describe("money flow ranges", () => {
     // and the 5000 carried into savings stays out of the savings figure.
     expect(f).toMatchObject({ start: "2026-08-20", startedOn: "2026-08-20", saved: 250 });
     expect(f.incomePeriods).toBe(2);
-    expect(f.income).toBe(incomeForRange(3000, "2026-08-20", "2026-10-01", 1));
+    expect(f.income).toBe(incomeForRange(flatIncome(3000), "2026-08-20", "2026-10-01", 1));
   });
 
   it("counts a whole range once it is all inside the tracked dates", () => {
@@ -107,7 +119,7 @@ describe("money flow levels", () => {
 
   it("drops the leftover slice when more went out than came in", () => {
     const st = fixture();
-    st.income = 500;
+    st.incomeHistory = flatIncome(500);
     const f = computeFlow(st, sep, 1);
     expect(amounts(f)).toEqual([["spending", 750], ["savings", 250]]);
     expect(f.unspent).toBe(-500);
@@ -115,7 +127,7 @@ describe("money flow levels", () => {
 
   it("has no income figure without income set or once a payment method is picked", () => {
     const st = fixture();
-    st.income = null;
+    st.incomeHistory = flatIncome(null);
     expect(computeFlow(st, sep, 1).income).toBe(null);
     const f = flow({ paymentMethod: "sal acc" });
     expect(f.income).toBe(null);

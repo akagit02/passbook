@@ -11,6 +11,7 @@ import { reachableBuffer, medianEssentialMonthly } from "../savings/index.js";
 import { installmentRemaining } from "../recurring/index.js";
 import { debtRemaining, paymentsForDebt } from "../debts/index.js";
 import { remainingDue } from "../cards/index.js";
+import { incomeForPeriod } from "../income/index.js";
 
 // Card discipline isn't here: it's binary (anything overdue is red), so there
 // is no boundary for the user to move.
@@ -106,13 +107,23 @@ export function selectablePeriodKeys(st, now) {
   return keys;
 }
 
+// Each period uses whatever income was actually in effect for it (see
+// src/income/index.js), so a pay rise or cut partway through a window only
+// touches the periods it actually happened in.
 function periodFigures(keys, st, startDay) {
   return keys.map(function (mk) {
     var start = periodStartStr(mk, startDay);
     var end = periodEndStr(mk, startDay);
-    var fin = cycleFinancials(txInRange(st.transactions, start, end), start, end, st);
-    return { key: mk, putAside: fin.putAside, leftover: fin.leftover };
+    var income = incomeForPeriod(st.incomeHistory, mk);
+    var ctx = { income: income, cardBalances: st.cardBalances, creditCards: st.creditCards };
+    var fin = cycleFinancials(txInRange(st.transactions, start, end), start, end, ctx);
+    return { key: mk, putAside: fin.putAside, leftover: fin.leftover, income: income };
   });
+}
+
+function avgIncomeOf(periods) {
+  var vals = (periods || []).map(function (p) { return p.income; }).filter(function (v) { return v != null; });
+  return vals.length ? avg(vals) : null;
 }
 
 function neutral(row, reason) {
@@ -127,9 +138,13 @@ function savingsRateRow(periods, prev, income, t) {
   if (!periods.length) return neutral(row, "no-data");
   var avgSaved = avg(periods.map(function (p) { return p.putAside; }));
   row.avgSaved = round2(avgSaved);
+  row.income = round2(income);
   row.pct = Math.round((avgSaved / income) * 100);
   row.status = statusFor("savingsRate", row.pct, t);
-  if (prev) row.prevPct = Math.round((avg(prev.map(function (p) { return p.putAside; })) / income) * 100);
+  if (prev) {
+    var prevIncome = avgIncomeOf(prev) || income;
+    row.prevPct = Math.round((avg(prev.map(function (p) { return p.putAside; })) / prevIncome) * 100);
+  }
   if (row.status !== "green") row.toGreen = Math.max(1, Math.ceil((t.savingsRate.green / 100) * income - avgSaved));
   return row;
 }
@@ -315,13 +330,18 @@ export function computeHealth(st, win, thresholds, now) {
   var prevPeriods = prevCovered ? periodFigures(prevKeys, st, startDay) : null;
 
   var range = { start: periodStartStr(keys[0], startDay), end: periodEndStr(keys[keys.length - 1], startDay) };
+  // The window's own average income — right when it changed mid-window — for
+  // measures judged across all of `periods`; the most recent period's figure
+  // for measures about today's commitments, which aren't a historical average.
+  var windowIncome = avgIncomeOf(periods);
+  var incomeNow = incomeForPeriod(st.incomeHistory, keys[keys.length - 1]);
   var rows = [
-    savingsRateRow(periods, prevPeriods, st.income, t),
+    savingsRateRow(periods, prevPeriods, windowIncome, t),
     bufferRow(st, t, now),
-    withinMeansRow(periods, prevPeriods, st.income, t),
-    debtLoadRow(st, st.income, t, now),
+    withinMeansRow(periods, prevPeriods, windowIncome, t),
+    debtLoadRow(st, incomeNow, t, now),
     cardDisciplineRow(st, range, now),
-    fixedCommitmentsRow(st, st.income, t, now)
+    fixedCommitmentsRow(st, incomeNow, t, now)
   ];
 
   return {

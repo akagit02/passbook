@@ -33,11 +33,11 @@ describe("savings", () => {
 
   it("median leftover over past pay cycles", () => {
     const st = {
-      income: 1000, incomeSources: [{ payDay: 1 }], cardBalances: [], creditCards: [],
+      incomeHistory: [{ from: "0000-01", amount: 1000 }], incomeSources: [{ payDay: 1 }], cardBalances: [], creditCards: [],
       transactions: [{ date: "2026-08-10", categoryId: "groceries", paymentMethod: "sal acc", amount: 300 }]
     };
     expect(medianMonthlyLeftover(2, st, now)).toBe(850);
-    expect(medianMonthlyLeftover(2, { ...st, income: null }, now)).toBeNull();
+    expect(medianMonthlyLeftover(2, { ...st, incomeHistory: [] }, now)).toBeNull();
   });
 
   it("goal pacing", () => {
