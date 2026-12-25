@@ -8,3 +8,7 @@ playwright-report/
 test-results/
 .env
 .env.local
+
+# local Claude Code settings can end up holding literal secrets
+# (e.g. approved `export TEST_USER_PASSWORD=...` commands) — never commit
+.claude/settings.local.json
