@@ -12,7 +12,7 @@ import globals from "globals";
 export default [
   js.configs.recommended,
   {
-    ignores: ["node_modules/**", "playwright-report/**", "test-results/**", "src/**"]
+    ignores: ["node_modules/**", "playwright-report/**", "test-results/**", "src/**", "archive/**"]
   },
   {
     files: ["app.js", "import.js", "reset-password.js"],
